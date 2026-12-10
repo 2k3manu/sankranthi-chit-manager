@@ -123,7 +123,8 @@ export const GoogleSheetModal: React.FC<GoogleSheetModalProps> = ({
               {data.isLiveSynced ? (
                 <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  Live Tracked ({data.totalRounds - data.monthsLeft} completed rounds)
+                  Live Tracked ({data.totalChitsCompleted}/{data.totalChits} chits •{' '}
+                  {data.monthsElapsed}/{data.totalRounds} months)
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700">
@@ -140,9 +141,9 @@ export const GoogleSheetModal: React.FC<GoogleSheetModalProps> = ({
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-slate-500">Rounds Range:</span>
+              <span className="text-slate-500">Sheet Range:</span>
               <span className="font-mono text-indigo-700 font-semibold">
-                Columns C to V (20 Rounds)
+                Columns C to V (20 Months / 21 Chits)
               </span>
             </div>
             <div className="flex items-center justify-between">

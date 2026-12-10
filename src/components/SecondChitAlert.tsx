@@ -13,7 +13,10 @@ export const SecondChitAlert: React.FC<SecondChitAlertProps> = ({
   isAdmin,
   onSelectSecondChitRound,
 }) => {
-  const eligibleRounds = data.rounds.filter((r) => r.isSecondChitEligible && !r.secondWinner);
+  const eligibleRounds =
+    data.nextChitNumber === null
+      ? []
+      : data.rounds.filter((r) => r.isSecondChitEligible && !r.secondWinner);
   const completedSecondChitRounds = data.rounds.filter((r) => Boolean(r.secondWinner));
 
   if (eligibleRounds.length === 0) {
@@ -22,7 +25,9 @@ export const SecondChitAlert: React.FC<SecondChitAlertProps> = ({
         <div className="flex items-center gap-2">
           <div className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
           <span>
-            <strong className="text-slate-900">Second Chit Intelligence:</strong> Running balance is evaluated each round. When balance is within ₹10,000 of monthly collection (≥ ₹40,000), a 2nd chit is triggered.
+            <strong className="text-slate-900">Second Chit Intelligence:</strong> Running balance is
+            evaluated each month. When balance is within ₹10,000 of monthly collection (≥ ₹40,000),
+            a 2nd chit is triggered.
           </span>
         </div>
         {completedSecondChitRounds.length > 0 && (
@@ -30,7 +35,12 @@ export const SecondChitAlert: React.FC<SecondChitAlertProps> = ({
             <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600" />
             <span>
               {completedSecondChitRounds
-                .map((r) => `Round ${r.roundNumber} 2nd chit (${r.secondWinner})`)
+                .map(
+                  (r) =>
+                    `${r.secondChitNumber ? `Chit #${r.secondChitNumber} • ` : ''}Month ${
+                      r.roundNumber
+                    } (${r.secondWinner})`
+                )
                 .join(' • ')}
             </span>
           </div>
@@ -52,23 +62,30 @@ export const SecondChitAlert: React.FC<SecondChitAlertProps> = ({
                 <Sparkles className="w-6 h-6" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-600 text-white">
                     Second Chit Alert
                   </span>
                   <span className="text-xs font-semibold text-indigo-700">
-                    Round {round.roundNumber} ({round.date})
+                    Month {round.roundNumber} (Col {round.columnLetter}) • {round.date} — Record
+                    Chit #{data.nextChitNumber} (2nd Chit)
                   </span>
                 </div>
                 <h3 className="text-base font-bold text-slate-900 mt-1">
-                  Surplus Fund Available for 2nd Chit Draw This Month!
+                  Surplus Fund Available for Chit #{data.nextChitNumber} (2nd Chit Draw) This Month!
                 </h3>
                 <p className="text-xs text-slate-600 mt-1 max-w-2xl">
-                  Primary chit winner <strong className="text-slate-900">{round.primaryWinner}</strong> took ₹{round.primaryAmount?.toLocaleString('en-IN')}, leaving a surplus balance of{' '}
+                  Primary chit winner{' '}
+                  <strong className="text-slate-900">
+                    {round.primaryWinner}
+                    {round.primaryChitNumber ? ` (Chit #${round.primaryChitNumber})` : ''}
+                  </strong>{' '}
+                  took ₹{round.primaryAmount?.toLocaleString('en-IN')}, leaving a surplus balance of{' '}
                   <strong className="text-emerald-700 font-mono">
                     ₹{round.primaryRemaining?.toLocaleString('en-IN')}
                   </strong>{' '}
-                  (within ₹10,000 threshold of monthly total). A 2nd member can take a chit in this round!
+                  (within ₹10,000 threshold of monthly total). A 2nd member can take Chit #
+                  {data.nextChitNumber} in Month {round.roundNumber} (Col {round.columnLetter})!
                 </p>
               </div>
             </div>
@@ -79,12 +96,12 @@ export const SecondChitAlert: React.FC<SecondChitAlertProps> = ({
                   onClick={() => onSelectSecondChitRound(round.roundNumber)}
                   className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md transition active:scale-95 cursor-pointer"
                 >
-                  <span>Record 2nd Chit for Round {round.roundNumber}</span>
+                  <span>Record Chit #{data.nextChitNumber} (2nd Chit)</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
                 <div className="text-xs text-indigo-700 bg-indigo-100/70 border border-indigo-200 rounded-lg px-3 py-2 text-center font-medium">
-                  Manager sign-in required to record second draw
+                  Manager unlock required to record Chit #{data.nextChitNumber}
                 </div>
               )}
             </div>

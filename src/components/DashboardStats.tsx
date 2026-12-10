@@ -7,12 +7,17 @@ interface DashboardStatsProps {
 }
 
 export const DashboardStats: React.FC<DashboardStatsProps> = ({ data }) => {
-  const completedRounds = data.totalRounds - data.monthsLeft;
-  const progressPercent = Math.round((completedRounds / data.totalRounds) * 100);
+  const progressPercent = Math.min(
+    100,
+    Math.round((data.totalChitsCompleted / data.totalChits) * 100)
+  );
+  const nextOpenColLetter = String.fromCharCode(65 + 1 + data.currentRoundNumber);
+  const primaryCount = data.pastWinners.filter((w) => w.chitType === 'primary').length;
+  const secondCount = data.pastWinners.filter((w) => w.chitType === 'second').length;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      {/* 1. Months Left */}
+      {/* 1. Tenure Progress (21 Chits across 20 Months) */}
       <div className="relative overflow-hidden bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
@@ -25,27 +30,37 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({ data }) => {
 
         <div className="mt-3 flex items-baseline gap-2">
           <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
-            {data.monthsLeft}
+            {data.chitsLeft}
           </span>
           <span className="text-sm font-medium text-slate-500">
-            / {data.totalRounds} Months Left
+            / {data.totalChits} Chits Left
           </span>
         </div>
 
         {/* Progress Bar */}
-        <div className="mt-4">
+        <div className="mt-3.5">
           <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
             <span className="flex items-center gap-1 font-semibold text-slate-700">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              {completedRounds} rounds completed
+              {data.totalChitsCompleted} chits completed • {progressPercent}%
             </span>
-            <span className="font-mono text-indigo-600 font-bold">{progressPercent}%</span>
           </div>
           <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200">
             <div
               className="bg-gradient-to-r from-indigo-600 to-emerald-500 h-full rounded-full transition-all duration-500"
               style={{ width: `${progressPercent}%` }}
             />
+          </div>
+          <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+            <span>
+              <strong className="text-slate-700">
+                {data.monthsElapsed} / {data.totalRounds}
+              </strong>{' '}
+              months elapsed
+            </span>
+            <span className="font-mono text-indigo-600 font-semibold">
+              {data.monthsLeft} mos left
+            </span>
           </div>
         </div>
       </div>
@@ -71,11 +86,35 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({ data }) => {
           </div>
         </div>
 
-        <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-          <span className="text-slate-500">Carried to Round {data.currentRoundNumber}:</span>
-          <span className="font-mono font-bold text-slate-800">
-            + ₹{data.currentRemainingBalance.toLocaleString('en-IN')}
-          </span>
+        <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+          {data.nextChitNumber === null ? (
+            <>
+              <span className="text-slate-500">Fund Status:</span>
+              <span className="font-bold text-emerald-700">
+                All {data.totalChits} Chits Completed
+              </span>
+            </>
+          ) : data.secondChitAlert?.eligible ? (
+            <>
+              <span className="text-slate-500 truncate">
+                Chit #{data.nextChitNumber} (M{data.secondChitAlert.roundNumber} Col{' '}
+                {data.secondChitAlert.columnLetter} 2nd):
+              </span>
+              <span className="font-mono font-bold text-indigo-700 shrink-0">
+                + ₹{data.currentRemainingBalance.toLocaleString('en-IN')}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-slate-500 truncate">
+                Carried to Chit #{data.nextChitNumber} (M{data.currentRoundNumber} Col{' '}
+                {nextOpenColLetter}):
+              </span>
+              <span className="font-mono font-bold text-slate-800 shrink-0">
+                + ₹{data.currentRemainingBalance.toLocaleString('en-IN')}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -123,7 +162,7 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({ data }) => {
             ₹{data.totalDisbursed.toLocaleString('en-IN')}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            Paid across {data.pastWinners.length} chits ({data.pastWinners.filter((w) => w.chitType === 'primary').length} primary, {data.pastWinners.filter((w) => w.chitType === 'second').length} second)
+            Paid across {data.totalChitsCompleted} chits ({primaryCount} primary, {secondCount} second)
           </div>
         </div>
 

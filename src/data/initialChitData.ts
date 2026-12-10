@@ -1,4 +1,8 @@
 import { ChitFundData, ChitRound, Member } from '../types/chit';
+import { normalizeMemberName } from '../utils/sheetParser';
+
+export const TOTAL_ROUNDS = 20;
+export const TOTAL_CHITS = 21; // 20 paying member chits (B3:B22) + 1 separate Agent chit
 
 export const RAW_MEMBERS: { slNo: number; name: string }[] = [
   { slNo: 1, name: 'Mutthuraju' },
@@ -96,6 +100,20 @@ export interface ComputeOptions {
   syncError?: string | null;
 }
 
+function isValidWinnerName(name: string | undefined): boolean {
+  if (!name) return false;
+  const lower = name.trim().toLowerCase();
+  return (
+    lower.length > 0 &&
+    lower !== 'x' &&
+    lower !== '-' &&
+    lower !== '—' &&
+    lower !== 'nil' &&
+    lower !== 'none' &&
+    lower !== 'n/a'
+  );
+}
+
 export function computeChitFundData(
   roundInputs: RawRoundInput[] = INITIAL_ROUND_INPUTS,
   spreadsheetId: string | null = null,
@@ -114,38 +132,43 @@ export function computeChitFundData(
   const rounds: ChitRound[] = [];
   let prevFinalRemaining = 0;
   let totalDisbursed = 0;
-  let completedCount = 0;
+  let monthsElapsed = 0;
+  let chitCounter = 0;
 
-  for (let i = 1; i <= 20; i++) {
+  for (let i = 1; i <= TOTAL_ROUNDS; i++) {
     const input = roundInputs.find((r) => r.roundNumber === i) || { roundNumber: i };
     const columnLetter = String.fromCharCode(65 + 1 + i); // C for 1, V for 20
-    const date = datesList[i - 1] || ROUND_DATES[i - 1] || `Round ${i}`;
+    const date = datesList[i - 1] || ROUND_DATES[i - 1] || `Month ${i}`;
     const monthlyPool = 50000;
 
     const cleanPrimaryWinner = input.primaryWinner?.trim();
     const cleanSecondWinner = input.secondWinner?.trim();
 
     const hasPrimary =
-      Boolean(cleanPrimaryWinner) &&
-      cleanPrimaryWinner!.toLowerCase() !== 'x' &&
+      isValidWinnerName(cleanPrimaryWinner) &&
       typeof input.primaryAmount === 'number' &&
       input.primaryAmount > 0;
 
     const hasSecond =
-      Boolean(cleanSecondWinner) &&
-      cleanSecondWinner!.toLowerCase() !== 'x' &&
+      isValidWinnerName(cleanSecondWinner) &&
       typeof input.secondAmount === 'number' &&
       input.secondAmount > 0;
 
+    let primaryChitNumber: number | null = null;
+    let secondChitNumber: number | null = null;
     let primaryRemaining: number | null = null;
     let finalRemaining: number | null = null;
 
     if (hasPrimary && input.primaryAmount !== undefined) {
+      chitCounter++;
+      primaryChitNumber = chitCounter;
       primaryRemaining = prevFinalRemaining + monthlyPool - input.primaryAmount;
       totalDisbursed += input.primaryAmount;
-      completedCount++;
+      monthsElapsed++;
 
       if (hasSecond && input.secondAmount !== undefined) {
+        chitCounter++;
+        secondChitNumber = chitCounter;
         finalRemaining = primaryRemaining - input.secondAmount;
         totalDisbursed += input.secondAmount;
       } else {
@@ -153,9 +176,10 @@ export function computeChitFundData(
       }
 
       prevFinalRemaining = finalRemaining;
-    } else {
-      primaryRemaining = null;
-      finalRemaining = null;
+    } else if (hasSecond && input.secondAmount !== undefined) {
+      chitCounter++;
+      secondChitNumber = chitCounter;
+      totalDisbursed += input.secondAmount;
     }
 
     const isSecondChitEligible =
@@ -164,16 +188,18 @@ export function computeChitFundData(
       primaryRemaining !== null &&
       primaryRemaining >= 40000;
 
-    const status = hasPrimary ? 'completed' : i === completedCount + 1 ? 'current' : 'upcoming';
+    const status = hasPrimary ? 'completed' : i === monthsElapsed + 1 ? 'current' : 'upcoming';
 
     rounds.push({
       roundNumber: i,
       columnLetter,
       date,
       monthlyPool,
+      primaryChitNumber,
       primaryWinner: hasPrimary ? cleanPrimaryWinner || null : null,
       primaryAmount: hasPrimary ? input.primaryAmount || null : null,
       primaryRemaining,
+      secondChitNumber,
       secondWinner: hasSecond ? cleanSecondWinner || null : null,
       secondAmount: hasSecond ? input.secondAmount || null : null,
       finalRemaining,
@@ -182,8 +208,13 @@ export function computeChitFundData(
     });
   }
 
-  // Months Left: count of unused columns out of 20 total rounds
-  const monthsLeft = 20 - completedCount;
+  // Monthly collection columns left out of 20
+  const monthsLeft = Math.max(0, TOTAL_ROUNDS - monthsElapsed);
+
+  // Cumulative chits disbursed out of 21 (20 paying members + 1 Agent chit)
+  const totalChitsCompleted = chitCounter;
+  const chitsLeft = Math.max(0, TOTAL_CHITS - totalChitsCompleted);
+  const nextChitNumber = totalChitsCompleted >= TOTAL_CHITS ? null : totalChitsCompleted + 1;
 
   // Latest remaining balance: check latest completed round
   let currentRemainingBalance = 0;
@@ -194,10 +225,12 @@ export function computeChitFundData(
     }
   }
 
-  // Determine past winners
+  // Determine past winners with cumulative chit numbers
   const pastWinners: {
     name: string;
     roundNumber: number;
+    columnLetter: string;
+    chitNumber: number;
     chitType: 'primary' | 'second';
     amount: number;
     date: string;
@@ -206,21 +239,25 @@ export function computeChitFundData(
   const winningNamesNormalized = new Set<string>();
 
   rounds.forEach((round) => {
-    if (round.primaryWinner && round.primaryWinner.toLowerCase() !== 'x') {
-      winningNamesNormalized.add(round.primaryWinner.toLowerCase().trim());
+    if (round.primaryWinner && round.primaryChitNumber !== null) {
+      winningNamesNormalized.add(normalizeMemberName(round.primaryWinner));
       pastWinners.push({
         name: round.primaryWinner,
         roundNumber: round.roundNumber,
+        columnLetter: round.columnLetter,
+        chitNumber: round.primaryChitNumber,
         chitType: 'primary',
         amount: round.primaryAmount || 0,
         date: round.date,
       });
     }
-    if (round.secondWinner && round.secondWinner.toLowerCase() !== 'x') {
-      winningNamesNormalized.add(round.secondWinner.toLowerCase().trim());
+    if (round.secondWinner && round.secondChitNumber !== null) {
+      winningNamesNormalized.add(normalizeMemberName(round.secondWinner));
       pastWinners.push({
         name: round.secondWinner,
         roundNumber: round.roundNumber,
+        columnLetter: round.columnLetter,
+        chitNumber: round.secondChitNumber,
         chitType: 'second',
         amount: round.secondAmount || 0,
         date: round.date,
@@ -228,22 +265,22 @@ export function computeChitFundData(
     }
   });
 
-  // Dynamic available members list from B9:B22 who DO NOT appear in Row 24 or Row 27
+  // Dynamic available members list from B3:B22 who DO NOT appear in Row 24 or Row 27
   const availableMembers = membersList
     .map((m) => m.name)
-    .filter((name) => !winningNamesNormalized.has(name.toLowerCase().trim()));
+    .filter((name) => !winningNamesNormalized.has(normalizeMemberName(name)));
 
-  // Map each member's status
+  // Map each member's status using normalized name comparison
   const members: Member[] = membersList.map((raw) => {
-    const win = pastWinners.find(
-      (w) => w.name.toLowerCase().trim() === raw.name.toLowerCase().trim()
-    );
+    const normalizedMember = normalizeMemberName(raw.name);
+    const win = pastWinners.find((w) => normalizeMemberName(w.name) === normalizedMember);
     return {
       slNo: raw.slNo,
       name: raw.name,
       monthlyContribution: 2500,
-      totalPaid: completedCount * 2500,
+      totalPaid: monthsElapsed * 2500,
       hasTakenChit: Boolean(win),
+      chitNumber: win?.chitNumber,
       chitRound: win?.roundNumber,
       chitDate: win?.date,
       chitType: win?.chitType,
@@ -251,22 +288,25 @@ export function computeChitFundData(
     };
   });
 
-  // Check second chit alert for active or current round
+  // Check second chit alert for latest completed round (only when chits remain)
   let secondChitAlert = null;
   const lastCompleted = [...rounds].reverse().find((r) => r.status === 'completed');
 
-  if (lastCompleted && lastCompleted.isSecondChitEligible) {
+  if (lastCompleted && lastCompleted.isSecondChitEligible && nextChitNumber !== null) {
     secondChitAlert = {
       eligible: true,
       roundNumber: lastCompleted.roundNumber,
-      reason: `Round ${lastCompleted.roundNumber} balance is ₹${lastCompleted.primaryRemaining?.toLocaleString('en-IN')}, which exceeds ₹40,000 threshold. A 2nd chit draw is recommended for this month!`,
+      columnLetter: lastCompleted.columnLetter,
+      date: lastCompleted.date,
+      nextChitNumber,
+      reason: `Month ${lastCompleted.roundNumber} (Col ${lastCompleted.columnLetter}) balance is ₹${lastCompleted.primaryRemaining?.toLocaleString('en-IN')}, which exceeds ₹40,000 threshold. Record Chit #${nextChitNumber} (2nd Chit)!`,
       potentialPool: lastCompleted.primaryRemaining || 0,
     };
   }
 
   // Next open round number (first round without primary chit)
   const firstOpenRound = rounds.find((r) => r.status !== 'completed');
-  const currentRoundNumber = firstOpenRound ? firstOpenRound.roundNumber : 20;
+  const currentRoundNumber = firstOpenRound ? firstOpenRound.roundNumber : TOTAL_ROUNDS;
 
   return {
     spreadsheetName: options.spreadsheetName || 'Sankranthi Chit',
@@ -280,11 +320,16 @@ export function computeChitFundData(
     publicAutoSyncAvailable: options.publicAutoSyncAvailable ?? false,
     syncSource: options.syncSource ?? (spreadsheetId ? 'cached' : 'initial'),
     syncError: options.syncError ?? null,
-    totalRounds: 20,
+    totalRounds: TOTAL_ROUNDS,
+    totalChits: TOTAL_CHITS,
     monthlyPoolPerRound: 50000,
+    monthsElapsed,
     monthsLeft,
+    totalChitsCompleted,
+    chitsLeft,
+    nextChitNumber,
     currentRemainingBalance,
-    totalCollected: completedCount * 50000,
+    totalCollected: monthsElapsed * 50000,
     totalDisbursed,
     currentRoundNumber,
     members,

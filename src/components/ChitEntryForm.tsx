@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Send, Sparkles, AlertTriangle, CheckCircle2, Lock, KeyRound, Unlock } from 'lucide-react';
 import { ChitFundData, DrawSubmission } from '../types/chit';
 import { MANAGER_PROFILES } from '../services/auth';
@@ -9,8 +9,8 @@ interface ChitEntryFormProps {
   onUnlock: (profileId: string, passcode: string) => void;
   onSubmit: (submission: DrawSubmission) => Promise<void>;
   isSubmitting: boolean;
-  preselectedRound?: number | null;
-  onClearPreselectedRound?: () => void;
+  preselectedSlot?: { roundNumber: number; chitType: 'primary' | 'second' } | null;
+  onClearPreselectedSlot?: () => void;
 }
 
 export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
@@ -19,57 +19,114 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
   onUnlock,
   onSubmit,
   isSubmitting,
-  preselectedRound,
-  onClearPreselectedRound,
+  preselectedSlot,
+  onClearPreselectedSlot,
 }) => {
-  const defaultRoundNumber = data.currentRoundNumber || 12;
+  const initialRoundNumber =
+    data.secondChitAlert?.eligible && data.nextChitNumber !== null
+      ? data.secondChitAlert.roundNumber
+      : data.currentRoundNumber || 12;
+  const initialChitType: 'primary' | 'second' =
+    data.secondChitAlert?.eligible && data.nextChitNumber !== null ? 'second' : 'primary';
 
-  const [selectedRound, setSelectedRound] = useState<number>(defaultRoundNumber);
-  const [chitType, setChitType] = useState<'primary' | 'second'>('primary');
+  const [selectedRound, setSelectedRound] = useState<number>(initialRoundNumber);
+  const [chitType, setChitType] = useState<'primary' | 'second'>(initialChitType);
   const [selectedWinner, setSelectedWinner] = useState<string>('');
   const [amountReceived, setAmountReceived] = useState<string>('43000');
   const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Track if manager manually overrode the automatic default selection
+  const hasManualSelectionRef = useRef<boolean>(false);
 
   // Inline Manager Unlock state
   const [unlockProfileId, setUnlockProfileId] = useState<string>(MANAGER_PROFILES[0].id);
   const [unlockPasscode, setUnlockPasscode] = useState<string>('');
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
+  // Apply explicit preselection from Second Chit Alert or Ledger Row click
   useEffect(() => {
-    if (preselectedRound) {
-      setSelectedRound(preselectedRound);
-      setChitType('second');
-      if (onClearPreselectedRound) {
-        onClearPreselectedRound();
+    if (preselectedSlot) {
+      hasManualSelectionRef.current = true;
+      setSelectedRound(preselectedSlot.roundNumber);
+      setChitType(preselectedSlot.chitType);
+
+      const roundObj = data.rounds.find((r) => r.roundNumber === preselectedSlot.roundNumber);
+      if (roundObj) {
+        if (preselectedSlot.chitType === 'primary' && roundObj.primaryWinner) {
+          setSelectedWinner(roundObj.primaryWinner);
+          if (roundObj.primaryAmount) setAmountReceived(String(roundObj.primaryAmount));
+        } else if (preselectedSlot.chitType === 'second' && roundObj.secondWinner) {
+          setSelectedWinner(roundObj.secondWinner);
+          if (roundObj.secondAmount) setAmountReceived(String(roundObj.secondAmount));
+        }
+      }
+
+      if (onClearPreselectedSlot) {
+        onClearPreselectedSlot();
       }
     }
-  }, [preselectedRound, onClearPreselectedRound]);
+  }, [preselectedSlot, onClearPreselectedSlot, data.rounds]);
 
+  // Auto-default to active Second Chit surplus month when eligible, otherwise next open Primary month
   useEffect(() => {
-    if (!preselectedRound && data.currentRoundNumber) {
-      setSelectedRound((prev) => {
-        const prevRound = data.rounds.find((r) => r.roundNumber === prev);
-        if (!prevRound || (prevRound.status === 'completed' && chitType === 'primary')) {
-          return data.currentRoundNumber;
-        }
-        return prev;
-      });
-    }
-  }, [data.currentRoundNumber, data.rounds, preselectedRound, chitType]);
+    if (preselectedSlot || hasManualSelectionRef.current) return;
 
-  useEffect(() => {
-    if (
-      data.availableMembers.length > 0 &&
-      (!selectedWinner || !data.availableMembers.includes(selectedWinner))
-    ) {
-      setSelectedWinner(data.availableMembers[0]);
+    if (data.secondChitAlert?.eligible && data.nextChitNumber !== null) {
+      setSelectedRound(data.secondChitAlert.roundNumber);
+      setChitType('second');
+    } else if (data.currentRoundNumber) {
+      setSelectedRound(data.currentRoundNumber);
+      setChitType('primary');
     }
-  }, [data.availableMembers, selectedWinner]);
+  }, [
+    data.secondChitAlert?.eligible,
+    data.secondChitAlert?.roundNumber,
+    data.currentRoundNumber,
+    data.nextChitNumber,
+    preselectedSlot,
+  ]);
 
   const currentRoundData = data.rounds.find((r) => r.roundNumber === selectedRound);
   const colLetter = currentRoundData?.columnLetter || String.fromCharCode(65 + 1 + selectedRound);
-  const roundDate = currentRoundData?.date || `Round ${selectedRound}`;
+  const roundDate = currentRoundData?.date || `Month ${selectedRound}`;
+
+  // Existing slot metadata (for editing an already-filled draw vs recording a new one)
+  const existingSlotChitNumber =
+    chitType === 'primary'
+      ? currentRoundData?.primaryChitNumber ?? null
+      : currentRoundData?.secondChitNumber ?? null;
+  const existingSlotWinner =
+    chitType === 'primary'
+      ? currentRoundData?.primaryWinner ?? null
+      : currentRoundData?.secondWinner ?? null;
+  const isEditingExisting = existingSlotChitNumber !== null;
+  const effectiveChitNumber = isEditingExisting ? existingSlotChitNumber : data.nextChitNumber;
+  const isAllChitsDoneForNewSlot = !isEditingExisting && data.nextChitNumber === null;
+
+  // Build dropdown options strictly from eligible B3:B22 members (plus current winner only when editing that filled slot)
+  const selectableWinners = useMemo(() => {
+    const list = [...data.availableMembers];
+    if (
+      isEditingExisting &&
+      existingSlotWinner &&
+      !list.some((name) => name.toLowerCase() === existingSlotWinner.toLowerCase())
+    ) {
+      return [existingSlotWinner, ...list];
+    }
+    return list;
+  }, [data.availableMembers, isEditingExisting, existingSlotWinner]);
+
+  // Sync selected winner when selectable options change
+  useEffect(() => {
+    if (selectableWinners.length === 0) {
+      setSelectedWinner('');
+      return;
+    }
+    if (!selectedWinner || !selectableWinners.includes(selectedWinner)) {
+      setSelectedWinner(selectableWinners[0]);
+    }
+  }, [selectableWinners, selectedWinner]);
 
   const prevRoundIndex = selectedRound - 2;
   const prevFinalRemaining =
@@ -96,7 +153,40 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
   }
 
   const isSecondChitTriggered =
-    chitType === 'primary' && projectedPrimaryRemaining >= 40000;
+    chitType === 'primary' && projectedPrimaryRemaining >= 40000 && data.nextChitNumber !== null;
+
+  const handleManualRoundChange = (newRound: number) => {
+    hasManualSelectionRef.current = true;
+    setSelectedRound(newRound);
+    const roundObj = data.rounds.find((r) => r.roundNumber === newRound);
+    if (roundObj) {
+      if (chitType === 'primary' && roundObj.primaryWinner) {
+        setSelectedWinner(roundObj.primaryWinner);
+        if (roundObj.primaryAmount) setAmountReceived(String(roundObj.primaryAmount));
+      } else if (chitType === 'second' && roundObj.secondWinner) {
+        setSelectedWinner(roundObj.secondWinner);
+        if (roundObj.secondAmount) setAmountReceived(String(roundObj.secondAmount));
+      }
+    }
+  };
+
+  const handleManualChitTypeChange = (newType: 'primary' | 'second') => {
+    hasManualSelectionRef.current = true;
+    setChitType(newType);
+    if (currentRoundData) {
+      if (newType === 'primary' && currentRoundData.primaryWinner) {
+        setSelectedWinner(currentRoundData.primaryWinner);
+        if (currentRoundData.primaryAmount) {
+          setAmountReceived(String(currentRoundData.primaryAmount));
+        }
+      } else if (newType === 'second' && currentRoundData.secondWinner) {
+        setSelectedWinner(currentRoundData.secondWinner);
+        if (currentRoundData.secondAmount) {
+          setAmountReceived(String(currentRoundData.secondAmount));
+        }
+      }
+    }
+  };
 
   const handleInlineUnlock = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,6 +202,11 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
   const handleValidateAndPrompt = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    if (isAllChitsDoneForNewSlot) {
+      setFormError(`All ${data.totalChits} chits have already been completed.`);
+      return;
+    }
 
     if (!selectedWinner) {
       setFormError('Please select a chit winner.');
@@ -135,14 +230,13 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
     try {
       setShowConfirmModal(false);
       await onSubmit({
-        roundNumber: selectedRound,
+        roundNumber: selectedRound, // Strictly Month/Column index (1–20 -> Col C–V)
         chitType,
         winnerName: selectedWinner,
         amountReceived: parsedAmount,
       });
-      if (chitType === 'primary' && selectedRound < 20) {
-        setSelectedRound(selectedRound + 1);
-      }
+      // Allow form to re-sync to the next logical default after sheet refreshes
+      hasManualSelectionRef.current = false;
       setSelectedWinner('');
     } catch (err: any) {
       setFormError(err.message || 'Failed to submit chit draw.');
@@ -164,7 +258,9 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
             Record New Chit Draw (Manager Only)
           </h2>
           <p className="text-sm text-slate-600 mt-1.5">
-            Currently in <strong className="text-slate-900">Public Viewer Mode</strong>. Select your manager profile and enter the Manager Passcode to record draws directly to the Google Sheet via the Apps Script bridge.
+            Currently in <strong className="text-slate-900">Public Viewer Mode</strong>. Select your
+            manager profile and enter the Manager Passcode to record draws directly to the Google
+            Sheet via the Apps Script bridge.
           </p>
 
           {unlockError && (
@@ -174,7 +270,10 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleInlineUnlock} className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <form
+            onSubmit={handleInlineUnlock}
+            className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+          >
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Manager Profile
@@ -227,16 +326,27 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
     <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-              Record Chit Draw
+              {isEditingExisting
+                ? `Edit Chit #${effectiveChitNumber}`
+                : effectiveChitNumber !== null
+                ? `Record Chit #${effectiveChitNumber}`
+                : `All ${data.totalChits} Chits Completed`}
             </h2>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Manager Entry
+            <span
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                isEditingExisting
+                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              {isEditingExisting ? `Editing Existing Slot` : 'Manager Entry'}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Writes directly to Google Sheet "{data.spreadsheetName}" Column {colLetter} (Round {selectedRound}) via Apps Script Bridge
+            Writes directly to Google Sheet "{data.spreadsheetName}" Month {selectedRound} (Col{' '}
+            {colLetter}, Row {chitType === 'primary' ? '24–25' : '27–28'}) via Apps Script Bridge
           </p>
         </div>
 
@@ -244,7 +354,7 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
         <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
           <button
             type="button"
-            onClick={() => setChitType('primary')}
+            onClick={() => handleManualChitTypeChange('primary')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
               chitType === 'primary'
                 ? 'bg-emerald-600 text-white shadow-xs'
@@ -255,7 +365,7 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setChitType('second')}
+            onClick={() => handleManualChitTypeChange('second')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
               chitType === 'second'
                 ? 'bg-indigo-600 text-white shadow-xs'
@@ -279,27 +389,50 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
           {/* 1. Date / Month Selector */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Round & Month (Column)
+              Month & Column (Sheet Slot)
             </label>
             <select
               value={selectedRound}
-              onChange={(e) => setSelectedRound(Number(e.target.value))}
+              onChange={(e) => handleManualRoundChange(Number(e.target.value))}
               className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 font-medium"
             >
-              {data.rounds.map((round) => (
-                <option key={round.roundNumber} value={round.roundNumber}>
-                  Round {round.roundNumber} (Col {round.columnLetter}) - {round.date}{' '}
-                  {round.primaryWinner ? `[Won by ${round.primaryWinner}]` : '[Open]'}
-                </option>
-              ))}
+              {data.rounds.map((round) => {
+                let statusTag = '[Open]';
+                if (round.primaryWinner && round.secondWinner) {
+                  statusTag = `[Chit #${round.primaryChitNumber}: ${round.primaryWinner} • Chit #${round.secondChitNumber}: ${round.secondWinner}]`;
+                } else if (round.primaryWinner) {
+                  const secondHint =
+                    round.isSecondChitEligible && data.nextChitNumber !== null
+                      ? ` • 2nd Eligible: Chit #${data.nextChitNumber}`
+                      : '';
+                  statusTag = `[Chit #${round.primaryChitNumber}: ${round.primaryWinner}${secondHint}]`;
+                } else if (
+                  round.roundNumber === data.currentRoundNumber &&
+                  data.nextChitNumber !== null
+                ) {
+                  statusTag = `[Open • Next: Chit #${data.nextChitNumber}]`;
+                }
+
+                return (
+                  <option key={round.roundNumber} value={round.roundNumber}>
+                    Month {round.roundNumber} (Col {round.columnLetter}) - {round.date} {statusTag}
+                  </option>
+                );
+              })}
             </select>
             <p className="text-[11px] text-slate-500 mt-1">
               Date: <strong className="text-slate-800">{roundDate}</strong> • Column{' '}
               <strong className="text-indigo-700">{colLetter}</strong>
+              {effectiveChitNumber !== null && (
+                <>
+                  {' '}
+                  • <strong className="text-emerald-700">Chit #{effectiveChitNumber}</strong>
+                </>
+              )}
             </p>
           </div>
 
-          {/* 2. Dynamic Chit Winner Dropdown */}
+          {/* 2. Dynamic Chit Winner Dropdown (strictly B3:B22 eligible members) */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-slate-700">Chit Winner</label>
@@ -310,20 +443,24 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
             <select
               value={selectedWinner}
               onChange={(e) => setSelectedWinner(e.target.value)}
-              className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 font-medium"
+              disabled={selectableWinners.length === 0}
+              className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 font-medium disabled:bg-slate-100 disabled:text-slate-400"
             >
               <option value="" disabled>
-                -- Select eligible member --
+                {selectableWinners.length === 0
+                  ? '-- No eligible members remaining --'
+                  : '-- Select eligible member --'}
               </option>
-              {data.availableMembers.map((name) => (
+              {selectableWinners.map((name) => (
                 <option key={name} value={name}>
-                  {name}
+                  {isEditingExisting && existingSlotWinner === name
+                    ? `${name} (Current Chit #${existingSlotChitNumber})`
+                    : name}
                 </option>
               ))}
-              <option value="Agent">Agent (Round 3 Chit)</option>
             </select>
             <p className="text-[11px] text-slate-500 mt-1">
-              Dynamically excludes past winners from Rows 24 & 27
+              Dynamically excludes all past winners (Rows 24 & 27) via normalized matching
             </p>
           </div>
 
@@ -367,12 +504,14 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
             <div>
               <strong className="text-indigo-800">Second Chit Intelligence Trigger:</strong>
               <p className="mt-0.5">
-                With a prize value of ₹{parsedAmount.toLocaleString('en-IN')}, the running balance will be{' '}
+                With a prize value of ₹{parsedAmount.toLocaleString('en-IN')}, the running balance
+                will be{' '}
                 <strong className="text-emerald-700 font-mono">
                   ₹{projectedPrimaryRemaining.toLocaleString('en-IN')}
                 </strong>
                 . Because this meets the ₹10,000 threshold requirement, a{' '}
-                <strong>Second Chit Draw</strong> can also be conducted for this month!
+                <strong>Second Chit Draw</strong> can also be conducted in Month {selectedRound}{' '}
+                (Col {colLetter})!
               </p>
             </div>
           </div>
@@ -381,17 +520,28 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
         {/* Live Calculation Preview Banner */}
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-500">Previous Rem:</span>
-              <span className="font-mono font-semibold text-slate-900">
-                ₹{prevFinalRemaining.toLocaleString('en-IN')}
-              </span>
-            </div>
-            <span className="text-slate-400">+</span>
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-500">Monthly Pool:</span>
-              <span className="font-mono font-semibold text-sky-700">₹50,000</span>
-            </div>
+            {chitType === 'primary' ? (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500">Previous Rem:</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    ₹{prevFinalRemaining.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <span className="text-slate-400">+</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500">Monthly Pool:</span>
+                  <span className="font-mono font-semibold text-sky-700">₹50,000</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">Primary Rem (Row 26):</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  ₹{projectedPrimaryRemaining.toLocaleString('en-IN')}
+                </span>
+              </div>
+            )}
             <span className="text-slate-400">-</span>
             <div className="flex items-center gap-1.5">
               <span className="text-slate-500">Prize Payout:</span>
@@ -410,7 +560,7 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isAllChitsDoneForNewSlot}
             className={`w-full md:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50 ${
               chitType === 'primary'
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
@@ -421,7 +571,15 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
             <span>
               {isSubmitting
                 ? 'Saving to Google Sheet...'
-                : `Record ${chitType === 'primary' ? 'Primary Chit' : 'Second Chit Draw'}`}
+                : isAllChitsDoneForNewSlot
+                ? `All ${data.totalChits} Chits Completed`
+                : isEditingExisting
+                ? `Update Chit #${effectiveChitNumber} (${
+                    chitType === 'primary' ? 'Primary' : '2nd Chit'
+                  })`
+                : `Record Chit #${effectiveChitNumber} (${
+                    chitType === 'primary' ? 'Primary Chit' : '2nd Chit'
+                  })`}
             </span>
           </button>
         </div>
@@ -435,7 +593,9 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
               <AlertTriangle className="w-6 h-6" />
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Confirm Chit Draw Entry
+                  {isEditingExisting
+                    ? `Confirm Update to Chit #${effectiveChitNumber}`
+                    : `Confirm Chit #${effectiveChitNumber} Entry`}
                 </h3>
                 <p className="text-xs text-slate-500">
                   Confirm update to Google Sheet "{data.spreadsheetName}" via Apps Script
@@ -445,10 +605,19 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
 
             <div className="mt-4 space-y-3 text-xs">
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                {effectiveChitNumber !== null && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Cumulative Chit #:</span>
+                    <span className="font-mono font-bold text-indigo-700">
+                      Chit #{effectiveChitNumber}
+                      {isEditingExisting ? ' (Editing Existing)' : ''}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Round & Month:</span>
+                  <span className="text-slate-500">Month & Date:</span>
                   <span className="font-semibold text-slate-900">
-                    Round {selectedRound} ({roundDate})
+                    Month {selectedRound} (Col {colLetter}) • {roundDate}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -487,7 +656,9 @@ export const ChitEntryForm: React.FC<ChitEntryFormProps> = ({
               </div>
 
               <p className="text-[11px] text-slate-500 italic">
-                Submitting will update the Google Sheet via the Apps Script bridge and immediately re-sync all dashboard metrics and remove <strong className="text-slate-700">{selectedWinner}</strong> from the available member list.
+                Submitting writes to Month {selectedRound} (Col {colLetter},{' '}
+                <code>roundIndex: {selectedRound}</code>) via the Apps Script bridge and immediately
+                re-syncs all dashboard metrics.
               </p>
             </div>
 

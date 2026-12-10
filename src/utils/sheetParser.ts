@@ -102,6 +102,19 @@ export function parseWinnerCell(raw: unknown): string | undefined {
   return trimmed;
 }
 
+/**
+ * Normalizes a member or winner name for comparison:
+ * strips parenthetical notes like "(Round 3 Chit)", collapses whitespace, trims, and lowercases.
+ */
+export function normalizeMemberName(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 export function parseAmountCell(raw: unknown): number | undefined {
   if (raw === null || raw === undefined) return undefined;
   const str = String(raw).trim();

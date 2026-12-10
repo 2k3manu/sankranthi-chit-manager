@@ -35,7 +35,10 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSheetModal, setShowSheetModal] = useState(false);
   const [showUnlockModal, setShowUnlockModal] = useState(false);
-  const [preselectedRound, setPreselectedRound] = useState<number | null>(null);
+  const [preselectedSlot, setPreselectedSlot] = useState<{
+    roundNumber: number;
+    chitType: 'primary' | 'second';
+  } | null>(null);
   const [notification, setNotification] = useState<{
     type: 'success' | 'error' | 'info';
     message: string;
@@ -153,12 +156,12 @@ export default function App() {
       if (fresh.isLiveSynced) {
         showToast(
           'success',
-          `Synced ${fresh.totalRounds - fresh.monthsLeft} completed rounds directly from Google Sheet!`
+          `Synced ${fresh.totalChitsCompleted}/${fresh.totalChits} chits (${fresh.monthsElapsed}/${fresh.totalRounds} months) directly from Google Sheet!`
         );
       } else {
         showToast(
           'info',
-          `Offline/cached ledger (${fresh.totalRounds - fresh.monthsLeft} rounds). Connect to internet to pull latest Google Sheet entries.`
+          `Offline/cached ledger (${fresh.totalChitsCompleted} chits across ${fresh.monthsElapsed} months). Connect to internet to pull latest Google Sheet entries.`
         );
       }
     } catch (err: any) {
@@ -192,7 +195,7 @@ export default function App() {
   };
 
   const handleSelectSecondChitRound = (roundNumber: number) => {
-    setPreselectedRound(roundNumber);
+    setPreselectedSlot({ roundNumber, chitType: 'second' });
     formSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
@@ -210,12 +213,12 @@ export default function App() {
     if (fresh) {
       showToast(
         'success',
-        `Linked & synced "${fresh.spreadsheetName}" (${fresh.totalRounds - fresh.monthsLeft} completed rounds)!`
+        `Linked & synced "${fresh.spreadsheetName}" (${fresh.totalChitsCompleted}/${fresh.totalChits} chits across ${fresh.monthsElapsed} months)!`
       );
     }
   };
 
-  const completedRoundsCount = data.totalRounds - data.monthsLeft;
+  const nextOpenColLetter = String.fromCharCode(65 + 1 + data.currentRoundNumber);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
@@ -285,8 +288,9 @@ export default function App() {
               <>
                 <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
                 <span className="font-medium">
-                  Offline / Cached Ledger ({completedRoundsCount} rounds) — connect to internet for
-                  live Google Sheet updates
+                  Offline / Cached Ledger ({data.totalChitsCompleted}/{data.totalChits} chits •{' '}
+                  {data.monthsElapsed}/{data.totalRounds} months) — connect to internet for live
+                  Google Sheet updates
                 </span>
                 <button
                   onClick={handleManualSync}
@@ -301,10 +305,21 @@ export default function App() {
           <div className="flex items-center gap-3 text-slate-600">
             <span>
               Next Scheduled Draw:{' '}
-              <strong className="text-indigo-700">
-                Round {data.currentRoundNumber} (Col{' '}
-                {String.fromCharCode(65 + 1 + data.currentRoundNumber)})
-              </strong>
+              {data.nextChitNumber === null ? (
+                <strong className="text-emerald-700">
+                  All {data.totalChits} Chits Completed
+                </strong>
+              ) : data.secondChitAlert?.eligible ? (
+                <strong className="text-indigo-700">
+                  Chit #{data.nextChitNumber} — Month {data.secondChitAlert.roundNumber} (Col{' '}
+                  {data.secondChitAlert.columnLetter}) 2nd Chit
+                </strong>
+              ) : (
+                <strong className="text-indigo-700">
+                  Chit #{data.nextChitNumber} — Month {data.currentRoundNumber} (Col{' '}
+                  {nextOpenColLetter})
+                </strong>
+              )}
             </span>
             <span className="text-slate-300">|</span>
             <span>
@@ -331,20 +346,20 @@ export default function App() {
             onUnlock={handleUnlock}
             onSubmit={handleSubmitDraw}
             isSubmitting={isSubmitting}
-            preselectedRound={preselectedRound}
-            onClearPreselectedRound={() => setPreselectedRound(null)}
+            preselectedSlot={preselectedSlot}
+            onClearPreselectedSlot={() => setPreselectedSlot(null)}
           />
         </div>
 
         {/* 4. Member Status Search */}
         <MemberStatusSearch data={data} searchRef={searchInputRef} />
 
-        {/* 5. Full 20-Round Monthly Ledger */}
+        {/* 5. Full 20-Month Chit Ledger */}
         <RoundsTable
           data={data}
           isAdmin={auth.role === 'admin'}
-          onSelectRound={(r) => {
-            setPreselectedRound(r);
+          onSelectRound={(roundNumber, chitType) => {
+            setPreselectedSlot({ roundNumber, chitType });
             formSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
           }}
         />

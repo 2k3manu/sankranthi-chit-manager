@@ -9,6 +9,7 @@ import {
 } from '../data/initialChitData';
 import {
   extractSpreadsheetInfo,
+  normalizeMemberName,
   parseAmountCell,
   parseWinnerCell,
 } from '../utils/sheetParser';
@@ -365,17 +366,22 @@ export async function submitChitDraw(
 
   const baseData = currentData || (await fetchChitFundData(true));
 
-  // Duplicate winner validation
-  if (winnerName !== 'Agent' && !baseData.availableMembers.includes(winnerName)) {
-    const alreadyWon = baseData.pastWinners.find(
-      (w) => w.name.toLowerCase().trim() === winnerName.toLowerCase().trim()
+  // Duplicate winner validation using normalized names (strips parenthetical notes)
+  const normalizedWinner = normalizeMemberName(winnerName);
+  const alreadyWon = baseData.pastWinners.find(
+    (w) => normalizeMemberName(w.name) === normalizedWinner
+  );
+  if (alreadyWon && (alreadyWon.roundNumber !== roundNumber || alreadyWon.chitType !== chitType)) {
+    throw new Error(
+      `Member "${winnerName}" has already taken Chit #${alreadyWon.chitNumber} in Month ${alreadyWon.roundNumber}!`
     );
-    if (alreadyWon && (alreadyWon.roundNumber !== roundNumber || alreadyWon.chitType !== chitType)) {
-      throw new Error(
-        `Member "${winnerName}" has already taken their chit in Round ${alreadyWon.roundNumber}!`
-      );
-    }
   }
+
+  const targetRound = baseData.rounds.find((r) => r.roundNumber === roundNumber);
+  const targetColLetter = targetRound?.columnLetter || String.fromCharCode(65 + 1 + roundNumber);
+  const existingSlotChitNumber =
+    chitType === 'primary' ? targetRound?.primaryChitNumber : targetRound?.secondChitNumber;
+  const recordedChitNumber = existingSlotChitNumber ?? baseData.nextChitNumber;
 
   const appsScriptUrl = getSavedAppsScriptUrl();
   const payload = {
@@ -421,9 +427,10 @@ export async function submitChitDraw(
   await new Promise((r) => setTimeout(r, 600));
   const refreshedData = await fetchChitFundData(true);
 
+  const chitLabel = recordedChitNumber ? `Chit #${recordedChitNumber} ` : '';
   return {
     success: true,
     data: refreshedData,
-    message: `Recorded ${chitType === 'primary' ? 'Primary Chit' : 'Second Chit'} for Round ${roundNumber}: ${winnerName} (₹${amount.toLocaleString('en-IN')}) & synced from Google Sheet!`,
+    message: `Recorded ${chitLabel}(${chitType === 'primary' ? 'Primary Chit' : '2nd Chit'}) for Month ${roundNumber} (Col ${targetColLetter}): ${winnerName} (₹${amount.toLocaleString('en-IN')}) & synced from Google Sheet!`,
   };
 }

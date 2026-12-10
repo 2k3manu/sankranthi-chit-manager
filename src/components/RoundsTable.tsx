@@ -4,7 +4,7 @@ import { ChitFundData } from '../types/chit';
 
 interface RoundsTableProps {
   data: ChitFundData;
-  onSelectRound?: (roundNumber: number) => void;
+  onSelectRound?: (roundNumber: number, chitType: 'primary' | 'second') => void;
   isAdmin: boolean;
 }
 
@@ -19,29 +19,33 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
 
   const handleExportCSV = () => {
     const headers = [
-      'Round',
+      'Month',
       'Column',
       'Date',
       'Monthly Pool',
+      'Primary Chit #',
       'Primary Winner',
       'Primary Amount',
       'Primary Remaining',
+      'Second Chit #',
       'Second Winner',
       'Second Amount',
       'Final Remaining',
     ];
 
     const rows = data.rounds.map((r) => [
-      r.roundNumber,
-      r.columnLetter,
+      `M${r.roundNumber}`,
+      `Col ${r.columnLetter}`,
       r.date,
       r.monthlyPool,
+      r.primaryChitNumber ? `#${r.primaryChitNumber}` : '',
       r.primaryWinner || '',
       r.primaryAmount || '',
-      r.primaryRemaining || '',
+      r.primaryRemaining ?? '',
+      r.secondChitNumber ? `#${r.secondChitNumber}` : '',
       r.secondWinner || '',
       r.secondAmount || '',
-      r.finalRemaining || '',
+      r.finalRemaining ?? '',
     ]);
 
     const csvContent =
@@ -67,14 +71,15 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-              20-Round Monthly Chit Ledger
+              20-Month Chit Ledger
             </h2>
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Columns C – V (Rows 23 – 29)
+              Columns C – V ({data.totalRounds} Months • {data.totalChits} Chits)
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Full ledger synced with Google Sheet "{data.spreadsheetName}" {data.sheetName}
+            Full ledger synced with Google Sheet "{data.spreadsheetName}" {data.sheetName} — inline
+            badges show cumulative Chit #1–#{data.totalChits}
           </p>
         </div>
 
@@ -91,7 +96,7 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
             onClick={() => setShowAllRounds(!showAllRounds)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold border border-slate-200 transition cursor-pointer"
           >
-            <span>{showAllRounds ? 'Show Active Only' : 'Show All 20 Rounds'}</span>
+            <span>{showAllRounds ? 'Show Active Only' : 'Show All 20 Months'}</span>
             {showAllRounds ? (
               <ChevronUp className="w-3.5 h-3.5" />
             ) : (
@@ -106,7 +111,7 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
-              <th className="py-3 px-3">Round</th>
+              <th className="py-3 px-3">Month / Col</th>
               <th className="py-3 px-3">Date</th>
               <th className="py-3 px-3 text-right">Pool</th>
               <th className="py-3 px-3">Primary Chit Winner</th>
@@ -122,11 +127,17 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
             {displayedRounds.map((round) => {
               const isCurrent = round.status === 'current';
               const isCompleted = round.status === 'completed';
+              const isSecondEligibleNow =
+                round.isSecondChitEligible && !round.secondWinner && data.nextChitNumber !== null;
 
               return (
                 <tr
                   key={round.roundNumber}
-                  onClick={() => isAdmin && onSelectRound && onSelectRound(round.roundNumber)}
+                  onClick={() =>
+                    isAdmin &&
+                    onSelectRound &&
+                    onSelectRound(round.roundNumber, isSecondEligibleNow ? 'second' : 'primary')
+                  }
                   className={`transition group ${
                     isCurrent
                       ? 'bg-amber-50/70 hover:bg-amber-100/60'
@@ -135,10 +146,10 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
                       : 'opacity-70 hover:opacity-100 hover:bg-slate-50'
                   } ${isAdmin && onSelectRound ? 'cursor-pointer' : ''}`}
                 >
-                  {/* Round & Col */}
-                  <td className="py-3 px-3 font-sans">
+                  {/* Month & Column */}
+                  <td className="py-3 px-3 font-sans whitespace-nowrap">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-slate-900">R{round.roundNumber}</span>
+                      <span className="font-bold text-slate-900">M{round.roundNumber}</span>
                       <span className="text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 rounded font-mono font-semibold">
                         Col {round.columnLetter}
                       </span>
@@ -155,10 +166,17 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
                     ₹{round.monthlyPool.toLocaleString('en-IN')}
                   </td>
 
-                  {/* Primary Winner */}
-                  <td className="py-3 px-3 font-sans">
+                  {/* Primary Winner with Inline Cumulative Chit # Badge */}
+                  <td className="py-3 px-3 font-sans whitespace-nowrap">
                     {round.primaryWinner ? (
-                      <span className="font-bold text-slate-900">{round.primaryWinner}</span>
+                      <div className="inline-flex items-center gap-1.5">
+                        {round.primaryChitNumber !== null && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[10px] font-bold">
+                            #{round.primaryChitNumber}
+                          </span>
+                        )}
+                        <span className="font-bold text-slate-900">{round.primaryWinner}</span>
+                      </div>
                     ) : (
                       <span className="text-slate-400">—</span>
                     )}
@@ -186,16 +204,23 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
                     )}
                   </td>
 
-                  {/* Second Chit Winner (Row 27) */}
-                  <td className="py-3 px-3 font-sans">
+                  {/* Second Chit Winner (Row 27) with Inline Cumulative Chit # Badge */}
+                  <td className="py-3 px-3 font-sans whitespace-nowrap">
                     {round.secondWinner ? (
-                      <span className="font-bold text-indigo-700 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3 text-indigo-600" />
-                        {round.secondWinner}
-                      </span>
-                    ) : round.isSecondChitEligible ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        {round.secondChitNumber !== null && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono text-[10px] font-bold">
+                            #{round.secondChitNumber}
+                          </span>
+                        )}
+                        <span className="font-bold text-indigo-700 inline-flex items-center gap-1">
+                          <Sparkles className="w-3 h-3 text-indigo-600" />
+                          {round.secondWinner}
+                        </span>
+                      </div>
+                    ) : isSecondEligibleNow ? (
                       <span className="text-indigo-700 text-[10px] font-semibold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
-                        2nd Draw Eligible
+                        Chit #{data.nextChitNumber} Eligible
                       </span>
                     ) : (
                       <span className="text-slate-400">—</span>
@@ -231,7 +256,7 @@ export const RoundsTable: React.FC<RoundsTableProps> = ({ data, onSelectRound, i
                         <CheckCircle2 className="w-2.5 h-2.5" />
                         Done
                       </span>
-                    ) : isCurrent ? (
+                    ) : isCurrent && data.nextChitNumber !== null ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold animate-pulse">
                         <Clock className="w-2.5 h-2.5" />
                         Next

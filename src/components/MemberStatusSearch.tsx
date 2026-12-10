@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Search, Clock, CheckCircle2, Award, Calendar, X } from 'lucide-react';
 import { ChitFundData } from '../types/chit';
+import { normalizeMemberName } from '../utils/sheetParser';
 
 interface MemberStatusSearchProps {
   data: ChitFundData;
@@ -12,10 +13,15 @@ export const MemberStatusSearch: React.FC<MemberStatusSearchProps> = ({ data, se
   const [activeFilter, setActiveFilter] = useState<'all' | 'eligible' | 'winners'>('all');
 
   const filteredMembers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return data.members.filter((member) => {
+      const chitTag = member.chitNumber ? `#${member.chitNumber}` : '';
       const matchesQuery =
-        member.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        member.slNo.toString().includes(searchQuery);
+        !q ||
+        member.name.toLowerCase().includes(q) ||
+        member.slNo.toString().includes(q) ||
+        chitTag.includes(q) ||
+        (member.chitNumber ? `chit ${member.chitNumber}`.includes(q) : false);
 
       if (!matchesQuery) return false;
 
@@ -32,21 +38,30 @@ export const MemberStatusSearch: React.FC<MemberStatusSearchProps> = ({ data, se
   const winnersCount = data.members.filter((m) => m.hasTakenChit).length;
   const eligibleCount = data.members.filter((m) => !m.hasTakenChit).length;
 
+  const agentWin = useMemo(() => {
+    return data.pastWinners.find((w) => normalizeMemberName(w.name) === 'agent') || null;
+  }, [data.pastWinners]);
+
   return (
     <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
       {/* Header & Search Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg font-bold text-slate-900 tracking-tight">
               Member Chit Status Directory
             </h2>
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-              20 Members (B3:B22)
+              {data.members.length} Paying Members (B3:B22)
+            </span>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+              {winnersCount} taken, {eligibleCount} eligible + 1 Agent
+              {agentWin ? ` (Chit #${agentWin.chitNumber})` : ''} = {data.totalChits} Total Chits
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Search your name to check if you have taken your chit, prize amount, and remaining eligibility.
+            Search by name or chit # to view cumulative chit number, prize amount, and remaining
+            eligibility.
           </p>
         </div>
 
@@ -58,7 +73,7 @@ export const MemberStatusSearch: React.FC<MemberStatusSearchProps> = ({ data, se
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by member name (e.g. Harish, Manu)..."
+            placeholder="Search member name or chit # (e.g. Manu, #13)..."
             className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 font-medium transition"
           />
           {searchQuery && (
@@ -146,7 +161,7 @@ export const MemberStatusSearch: React.FC<MemberStatusSearchProps> = ({ data, se
               {member.hasTakenChit ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0">
                   <CheckCircle2 className="w-3 h-3" />
-                  Taken
+                  {member.chitNumber ? `Chit #${member.chitNumber}` : 'Taken'}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold shrink-0">
@@ -160,13 +175,12 @@ export const MemberStatusSearch: React.FC<MemberStatusSearchProps> = ({ data, se
             <div className="mt-3 pt-3 border-t border-slate-200/80 text-xs space-y-1.5">
               {member.hasTakenChit ? (
                 <>
-                  <div className="flex items-center justify-between text-slate-700">
-                    <span className="text-slate-500 flex items-center gap-1 text-[11px]">
-                      <Calendar className="w-3 h-3 text-slate-400" />
-                      Round {member.chitRound}:
-                    </span>
-                    <span className="font-semibold text-slate-900 text-[11px]">
-                      {member.chitDate}
+                  <div className="text-[11px] font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                    <span>
+                      Chit #{member.chitNumber}
+                      {member.chitType === 'second' ? ' (2nd Chit)' : ''} • Month{' '}
+                      {member.chitRound} ({member.chitDate})
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-slate-700">
@@ -197,13 +211,21 @@ export const MemberStatusSearch: React.FC<MemberStatusSearchProps> = ({ data, se
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-slate-700">
-                    <span className="text-slate-500 text-[11px]">Eligible Rounds:</span>
-                    <span className="font-semibold text-indigo-600 text-[11px]">
-                      Rounds {data.currentRoundNumber} – 20
-                    </span>
+                    <span className="text-slate-500 text-[11px]">Eligible Chits:</span>
+                    {data.nextChitNumber !== null ? (
+                      <span className="font-semibold text-indigo-600 text-[11px] font-mono">
+                        Chits #{data.nextChitNumber} – #{data.totalChits}
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-emerald-700 text-[11px]">
+                        All {data.totalChits} Completed
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-slate-400 italic pt-0.5">
-                    Available for upcoming draw
+                    {data.nextChitNumber !== null
+                      ? `Available for upcoming Chit #${data.nextChitNumber}`
+                      : 'All chits disbursed'}
                   </div>
                 </>
               )}
@@ -214,7 +236,7 @@ export const MemberStatusSearch: React.FC<MemberStatusSearchProps> = ({ data, se
 
       {filteredMembers.length === 0 && (
         <div className="text-center py-8 text-slate-500 text-xs">
-          No members found matching "{searchQuery}". Try searching for another name.
+          No members found matching "{searchQuery}". Try searching for another name or chit #.
         </div>
       )}
     </div>
